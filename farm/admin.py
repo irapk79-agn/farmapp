@@ -3,7 +3,9 @@ from django.contrib.admin.models import LogEntry, CHANGE
 from django.contrib.contenttypes.models import ContentType
 from django import forms
 from django.db import models
-from .models import Owner, Block, Row, HarvestRecord, Transaction
+from .models import Owner, Block, Row, HarvestRecord, Transaction, Livestock
+#from .models import Owner, Block, Row, HarvestRecord, Transaction, Livestock # 👈 Ensure Transaction and Livestock are imported
+
 @admin.register(Owner)
 class OwnerAdmin(admin.ModelAdmin):
     list_display = ('name', 'phone', 'email')
@@ -110,3 +112,31 @@ def log_row_update(request, row, message):
          action_flag=CHANGE,
          change_message=message
       )
+#@admin.register(Livestock)
+
+class LivestockTransactionInline(admin.TabularInline):
+    model = Transaction
+    extra = 1
+    fields = ('date', 'transaction_type', 'amount', 'investment_mode', 'expense_category', 'notes')
+    
+    # Prevent users from accidentally linking a livestock transaction to a Block
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "block":
+            kwargs["queryset"] = Block.objects.none() # Hide block dropdown
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(Livestock)
+
+class LivestockAdmin(admin.ModelAdmin):
+    list_display = ('name', 'livestock_type', 'owner', 'count')
+    list_filter = ('livestock_type', 'owner')
+    search_fields = ('name', 'owner__name')
+    
+    # 1. Add the inline Transactions table
+    inlines = [LivestockTransactionInline]
+    
+    # 2. Make the Notes box smaller
+    formfield_overrides = {
+        models.TextField: {'widget': forms.Textarea(attrs={'rows': 3, 'cols': 60})},
+    }

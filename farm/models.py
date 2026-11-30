@@ -62,6 +62,10 @@ class Block(models.Model):
             ('FERTILIZER', 'Fertilizer / Pesticides'),
             ('EQUIPMENT', 'Equipment'),
             ('IRRIGATION', 'Irrigation / Water'),
+            ('FODDER', 'Fodder / Feed'),
+            ('MEDICINE', 'Medicines / Vaccines'),
+            ('BREEDING', 'Breeding'),
+            ('VET', 'Veterinary Services'),
             ('OTHER', 'Other'),
         ],
         help_text="What was this investment used for? Only fill this if the transaction is an Expense."
@@ -272,9 +276,11 @@ class HarvestRecord(models.Model):
         return f"B{self.block.block_number}-R{self.row_number} harvested {self.harvest_date}"
 
 class Transaction(models.Model):
-    block = models.ForeignKey(Block, on_delete=models.CASCADE, related_name='transactions')
+    block = models.ForeignKey(Block, on_delete=models.CASCADE, related_name='transactions', null=True, blank=True)
     date = models.DateField(default=timezone.now)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    # Add the link to Livestock
+    livestock = models.ForeignKey('Livestock', on_delete=models.CASCADE, related_name='transactions', null=True, blank=True)
     
     TRANSACTION_TYPES = [
         ('FUNDING', 'Funding (In)'),
@@ -288,11 +294,29 @@ class Transaction(models.Model):
     )
     expense_category = models.CharField(
         max_length=30, blank=True,
-        choices=[('SEEDS', 'Seeds'), ('LABOR', 'Labor / Wages'), ('FERTILIZER', 'Fertilizer / Pesticides'), ('OTHER', 'Other')]
+        choices=[
+            # Crop categories
+            ('SEEDS', 'Seeds'),
+            ('LABOR', 'Labor / Wages'),
+            ('FERTILIZER', 'Fertilizer / Pesticides'),
+            ('IRRIGATION', 'Irrigation / Water'),
+            ('EQUIPMENT', 'Equipment'),
+            # Livestock categories
+            ('FODDER', 'Fodder / Feed'),
+            ('MEDICINE', 'Medicines / Vaccines'),
+            ('BREEDING', 'Breeding'),
+            ('VET', 'Veterinary Services'),
+            # Shared
+            ('OTHER', 'Other'),
+        ]
     )
     notes = models.CharField(max_length=255, blank=True)
     def clean(self):
         super().clean()
+        if not self.block and not self.livestock:
+            raise ValidationError("A transaction must be linked to a Block or Livestock.")
+        if self.block and self.livestock:
+            raise ValidationError("A transaction cannot be linked to both a Block and Livestock.")
         # Validation: If Funding, category must be empty
         if self.transaction_type == 'FUNDING' and self.expense_category:
             raise ValidationError({
@@ -309,4 +333,34 @@ class Transaction(models.Model):
         ordering = ['-date', '-id']
 
     def __str__(self):
-        return f"{self.transaction_type} ₹{self.amount} for Block {self.block.block_number}"
+        if not self.pk:
+            return "New Transaction"
+
+        if self.block:
+            target = f"Block {self.block.block_number}"
+        elif self.livestock:
+            target = f"Livestock: {self.livestock.name}"
+        else:
+            target = "Unassigned"
+            
+        return f"{self.transaction_type} ₹{self.amount} for {target}"
+
+
+class Livestock(models.Model):
+    LIVESTOCK_TYPES = [
+        ('CATTLE', 'Cattle (Cows/Buffaloes)'),
+        ('HORSE', 'Horse Stable'),
+        ('POULTRY', 'Hen Shed'),
+        ('CHOW', 'Chow Shed (Fodder)'),
+        ('OTHER', 'Other'),
+    ]
+
+    name = models.CharField(max_length=100, help_text="e.g. Cow Shed A, Hen House 1")
+    livestock_type = models.CharField(max_length=20, choices=LIVESTOCK_TYPES)
+    owner = models.ForeignKey(Owner, on_delete=models.SET_NULL, null=True, blank=True, related_name='livestock')
+    
+    count = models.PositiveIntegerField(default=0, help_text="Number of animals currently in this shed")
+    notes = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"{self.get_livestock_type_display()} - {self.name}"

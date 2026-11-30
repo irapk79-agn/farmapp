@@ -45,9 +45,9 @@ def _owner_for_user(user):
 @login_required
 def dashboard(request):
     if request.user.is_superuser or request.user.is_staff:
-        qs = Block.objects.prefetch_related('rows')
+        qs = Block.objects.prefetch_related('rows').filter(block_number__lte=50)
         visible_blocks = {b.block_number: b for b in qs}
-        block_numbers = list(range(1, 101))  
+        block_numbers = list(range(1, 50))  
     else:
         owner = _owner_for_user(request.user)
         if owner is None:
@@ -55,7 +55,7 @@ def dashboard(request):
             block_numbers = [] # No owner, no blocks
             
         else:
-            qs = Block.objects.filter(owner=owner).prefetch_related('rows')
+            qs = Block.objects.filter(owner=owner, block_number__lte=50).prefetch_related('rows')
             visible_blocks = {b.block_number: b for b in qs}
             block_numbers = [b.block_number for b in qs]   # Owners ONLY see their block numbers
 
@@ -71,7 +71,7 @@ def dashboard(request):
                 state = 'cultivating' if active else 'free'  
         grid.append((n, block, state))
 
-    total_blocks_land = 100
+    total_blocks_land = 50
     allocated_count = Block.objects.filter(owner__isnull=False).count()
     free_count = total_blocks_land - allocated_count
     cultivating_unowned = sum(1 for _, b, s in grid if s == 'cultivating')
@@ -87,15 +87,31 @@ def dashboard(request):
         'HARVESTED': rows_qs.filter(status='HARVESTED').count(),
     }
 
+       # ==========================================
+    # FINANCIAL LOGIC (Blocks + Livestock)
     # ==========================================
-    # NEW FINANCIAL LOGIC (Based on Transactions)
-    # ==========================================
-    from .models import HarvestRecord, Transaction
+    from .models import HarvestRecord, Transaction, Livestock
+    from django.db.models import Q # Needed to combine filters
+    from collections import defaultdict 
+
     harvests = HarvestRecord.objects.filter(block__in=visible_qs).order_by('-harvest_date')
     
-    # Sum up the transactions
-    all_transactions = Transaction.objects.filter(block__in=visible_qs).order_by('-date')
+    # 1. Get Livestock for this user
+    if request.user.is_superuser or request.user.is_staff:
+        livestock_list = Livestock.objects.all()
+        # Get transactions for visible blocks OR all livestock
+        all_transactions = Transaction.objects.filter(
+            Q(block__in=visible_qs) | Q(livestock__isnull=False)
+        ).order_by('-date')
+    else:
+        owner = _owner_for_user(request.user)
+        livestock_list = Livestock.objects.filter(owner=owner) if owner else Livestock.objects.none()
+        # Get transactions for visible blocks OR their livestock
+        all_transactions = Transaction.objects.filter(
+            Q(block__in=visible_qs) | Q(livestock__in=livestock_list)
+        ).order_by('-date')
     
+    # 2. Calculate totals
     total_funding = sum(float(t.amount) for t in all_transactions if t.transaction_type == 'FUNDING')
     total_expenses = sum(float(t.amount) for t in all_transactions if t.transaction_type == 'EXPENSE')
     total_returns = sum(float(h.revenue or 0) for h in harvests)
@@ -109,9 +125,18 @@ def dashboard(request):
 
     transactions_data = []
     
-    # Add Funding & Expenses
+    # 3. Build the Ledger Data
     for t in all_transactions:
         mode = t.get_investment_mode_display() or "Unknown"
+        
+        # Check if it belongs to a Block or Livestock
+        if t.block:
+            target_name = f"Block {t.block.block_number}"
+            owner_name = t.block.owner.name if t.block.owner else '—'
+        else:
+            target_name = f"🐄 {t.livestock.name}"
+            owner_name = t.livestock.owner.name if t.livestock.owner else '—'
+
         if t.transaction_type == 'EXPENSE':
             cat = t.get_expense_category_display() or "General"
             desc = f"{cat} paid via {mode}"
@@ -123,16 +148,17 @@ def dashboard(request):
             is_income = True
 
         transactions_data.append({
-            'date': t.date, # <-- Real date now!
-            'block': t.block.block_number,
-            'owner_name': t.block.owner.name if t.block.owner else '—',
+            'date': t.date, 
+            'block': target_name, 
+            'owner_name': owner_name,
             'description': desc,
             'amount': amount,
             'is_income': is_income,                    
             'is_funding': (t.transaction_type == 'FUNDING'), 
             'is_expense': (t.transaction_type == 'EXPENSE'),                  
         })
-            
+
+                
     # Add Harvests
     for h in harvests:
         if h.revenue and h.revenue > 0:
@@ -151,6 +177,54 @@ def dashboard(request):
     transactions_data.sort(key=lambda x: (str(x['date']), x['is_income']), reverse=True)
     # ==========================================
 
+        # --- LIVESTOCK DATA (Grouped) ---
+
+    """ 
+    if request.user.is_superuser or request.user.is_staff:
+        raw_livestock = Livestock.objects.all()
+      else:
+        owner = _owner_for_user(request.user)
+        raw_livestock = Livestock.objects.filter(owner=owner) if owner else Livestock.objects.none() 
+    """
+
+    # Group by shed name
+    livestock_dict = defaultdict(lambda: {
+        'name': '',
+        'type': '',
+        'type_display': '',
+        'total_count': 0,
+        'owner_details': {}
+    })
+
+    for animal in livestock_list:
+        key = animal.name
+        if not livestock_dict[key]['name']:
+            livestock_dict[key]['name'] = animal.name
+            livestock_dict[key]['type'] = animal.livestock_type
+            livestock_dict[key]['type_display'] = animal.get_livestock_type_display()
+        
+        livestock_dict[key]['total_count'] += animal.count
+        
+        # Track how many animals each owner has
+
+        if animal.owner:
+            owner_name = animal.owner.name
+            livestock_dict[key]['owner_details'][owner_name] = livestock_dict[key]['owner_details'].get(owner_name, 0) + animal.count
+
+    # Convert to a standard list and format the owners
+    grouped_livestock = []
+    for key, data in livestock_dict.items():
+        # Join owner names with a comma if there are multiple
+        #owners_list = ", ".join(sorted(data['owners'])) if data['owners'] else "—"
+        
+        grouped_livestock.append({
+            'name': data['name'],
+            'type': data['type'],
+            'type_display': data['type_display'],
+            'count': data['total_count'],
+            'owner_details': data['owner_details'],
+        })
+
     context = {
         'grid': grid,
         'status_counts': status_counts,
@@ -158,6 +232,7 @@ def dashboard(request):
         'allocated_count': allocated_count,
         'free_count': free_count,
         'cultivating_unowned': cultivating_unowned,
+        'livestock_list': grouped_livestock,   
         
         # Pass the financial variables to the template
         'total_funding': total_funding,

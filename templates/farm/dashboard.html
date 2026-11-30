@@ -223,6 +223,49 @@
 </div>
 
     <!-- ========================================== -->
+    <!-- LIVESTOCK SECTION                          -->
+    <!-- ========================================== -->
+    <div style="margin-top: 40px;">
+        <h2 style="font-size: 18px; color: #1b5e20; margin-bottom: 12px;">🐄 Livestock & Stables</h2>
+        
+        {% if livestock_list %}
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px;">
+                {% for animal_group in livestock_list %}
+                    <div style="background: white; border-radius: 10px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); border-left: 4px solid #e65100;">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                            <h3 style="margin: 0; font-size: 16px; color: #333;">
+                                {% if animal_group.type == 'CATTLE' %}🐄
+                                {% elif animal_group.type == 'HORSE' %}🐎
+                                {% elif animal_group.type == 'POULTRY' %}🐓
+                                {% else %}🌾{% endif %}
+                                {{ animal_group.name }}
+                            </h3>
+                            <span style="background: #fff3e0; color: #e65100; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">
+                                {{ animal_group.type_display }}
+                            </span>
+                        </div>
+                        
+                       {% if request.user.is_superuser or request.user.is_staff %}
+                                <div style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed #eee;">
+                                <div style="font-size: 11px; color: #888; text-transform: uppercase; margin-bottom: 6px; font-weight: 600;">Ownership Breakdown</div>
+                                <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #555;">
+                                    {% for owner_name, owner_count in animal_group.owner_details.items %}
+                                        <li><b>{{ owner_name }}</b>: {{ owner_count }} animals</li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div style="background: white; border-radius: 10px; padding: 20px; text-align: center; color: #888; font-style: italic;">
+                No livestock or stables registered yet.
+            </div>
+        {% endif %}
+    </div>
+
+    <!-- ========================================== -->
     <!-- FINANCIALS SECTION                         -->
     <!-- ========================================== -->
     <div style="margin-top: 32px;">
@@ -268,7 +311,7 @@
                         <td style="padding: 10px 8px; color: #666; white-space: nowrap;">
                             {{ tx.date|date:"Y-m-d"|default:"—" }}
                         </td>
-                        <td style="padding: 10px 8px; font-weight: 600;">Block {{ tx.block }}</td>
+                        <td style="padding: 10px 8px; font-weight: 600;">{{ tx.block }}</td>
                         <!-- ADDED OWNER COLUMN -->
                         <td style="padding: 10px 8px; color: #555;">
                             {{ tx.owner_name }}
